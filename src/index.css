@@ -2,14 +2,17 @@
 @import "tailwindcss";
 
 :root {
-  --color-bg: #ffffff;
-  --color-ink: #0b0b0b;
-  --color-muted: #6e6e6e;
-  --color-line: #e3e3e3;
-  --color-invert-bg: #0b0b0b;
-  --color-invert-ink: #ffffff;
-  --color-invert-muted: #a3a3a3;
-  --color-invert-line: #2a2a2a;
+  /* Primary theme colors changed to green (primary) and red (accent) */
+  --color-bg: #f7fff8; /* very light green background */
+  --color-ink: #064e3b; /* deep green text */
+  --color-muted: #2f855a; /* medium muted green */
+  --color-line: #d1fae5; /* pale green divider */
+  --color-invert-bg: #064e3b; /* dark green for inverted bg */
+  --color-invert-ink: #ffffff; /* white on dark bg */
+  --color-invert-muted: #bbf7d0; /* light muted inverted */
+  --color-invert-line: #14532d; /* darker green line when inverted */
+  --color-accent: #dc2626; /* red accent (errors/buttons) */
+  --color-accent-2: #16a34a; /* green accent for highlights */
   --font-display: "Space Grotesk", sans-serif;
   --font-body: "Inter", sans-serif;
 }

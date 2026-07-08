@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import Home from "./pages/Home";
@@ -23,7 +23,21 @@ import HelpCentrePage from "./pages/tools/HelpCentrePage";
 import PartnersPage from "./pages/tools/PartnersPage";
 import AboutUsPage from "./pages/tools/AboutUsPage";
 
+//auth pages
+import SignUp from "./pages/auth/SignUp";
+import Login from "./pages/auth/Login";
+import ForgotPassword from "./pages/auth/ForgotPassword";
+import UpdatePassword from "./pages/auth/UpdatePassword";
+
+//dashboard pages
+import TechnicianDashboard from "./pages/dashboard/TechnicianDashboard";
+import StaffDashboard from "./pages/dashboard/StaffDashboard";
+import SupervisorDashboard from "./pages/dashboard/SupervisorDashboard";
+import AdminDashboard from "./pages/dashboard/AdminDashboard";
+
+
 export default function App() {
+
   return (
     <BrowserRouter>
       <Navbar />
@@ -79,6 +93,20 @@ export default function App() {
               />
             }
           />
+
+          {/*auth routes*/}
+          <Route path="/auth/signup" element={<SignUp />} />
+          <Route path="/auth/login" element={<Login />} />
+
+          {/*dashboard routes*/}
+          <Route path="/dashboard" element={<Navigate to="/dashboard/staff" replace />} />
+          <Route path="/dashboard/admin" element={<AdminDashboard />} />
+          <Route path="/dashboard/staff" element={<StaffDashboard />} />
+          <Route path="/dashboard/supervisor" element={<SupervisorDashboard />} />
+          <Route path="/dashboard/technician" element={<TechnicianDashboard />} />
+          <Route path="/auth/forgot-password" element={<ForgotPassword />} />
+          <Route path="/auth/update-password" element={<UpdatePassword />} />
+            
           <Route
             path="*"
             element={<StubPage title="Page not found" blurb="That page doesn't exist yet." />}
