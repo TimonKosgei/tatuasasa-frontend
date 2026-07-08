@@ -1,67 +1,140 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import './staff-dashboard.css';
-import { Link, useNavigate } from 'react-router-dom';
+import { apiFetch } from '../../config/api';
+
+const CATEGORIES = [
+  { value: 'network', label: 'Network & Wi-Fi' },
+  { value: 'hardware', label: 'Hardware / Peripherals' },
+  { value: 'software', label: 'Software / System Access' },
+  { value: 'printers', label: 'Printers' },
+  { value: 'security', label: 'Security' },
+];
+
+const PRIORITIES = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'urgent', label: 'Urgent' },
+];
 
 export default function StaffDashboard() {
   const [showForm, setShowForm] = useState(false);
   const [tickets, setTickets] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
-  // --- NEW: Calculate stats dynamically from the tickets array ---
+  const [office, setOffice] = useState(null); // { building, floor, room } from profile, or null
+  const [building, setBuilding] = useState('');
+  const [floor, setFloor] = useState('');
+  const [room, setRoom] = useState('');
+
+  async function loadTickets() {
+    setLoading(true);
+    try {
+      const data = await apiFetch('/tickets/mine', {}, 'Failed to load tickets');
+      setTickets(data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadProfile() {
+    try {
+      const me = await apiFetch('/me', {}, 'Failed to load profile');
+      if (me.office) {
+        setOffice(me.office);
+        setBuilding(me.office.building ?? '');
+        setFloor(me.office.floor ?? '');
+        setRoom(me.office.room ?? '');
+      }
+    } catch {
+      // no office on file yet — fields just start blank, person fills them in
+    }
+  }
+
+  useEffect(() => {
+    loadTickets();
+    loadProfile();
+  }, []);
+
+  // Stats grouped the way people actually think about ticket state:
+  // "open" covers anything not yet finished, "resolved" covers anything finished.
   const totalTickets = tickets.length;
-  const pendingTickets = tickets.filter(ticket => ticket.status === 'Pending').length;
-  const resolvedTickets = tickets.filter(ticket => ticket.status === 'Resolved').length;
-  // ---------------------------------------------------------------
+  const openTickets = tickets.filter((t) => ['open', 'assigned', 'in_progress'].includes(t.status)).length;
+  const resolvedTickets = tickets.filter((t) => ['resolved', 'closed'].includes(t.status)).length;
 
-  const handleSubmitTicket = (e) => {
-    e.preventDefault(); 
+  async function handleSubmitTicket(e) {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
 
-    const today = new Date();
-    const formattedDate = today.toISOString().split('T')[0];
-    const subjectValue = e.target.subject.value;
+    const form = e.target;
 
-    const newTicket = {
-      id: Date.now(), 
-      subject: subjectValue,
-      date: formattedDate,
-      status: 'Pending' 
-    };
+    try {
+      const newTicket = await apiFetch(
+        '/tickets',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title: form.subject.value,
+            description: form.description.value,
+            category: form.category.value,
+            priority: form.priority.value,
+            location_building: building || null,
+            location_floor: floor || null,
+            location_room: room || null,
+          }),
+        },
+        'Failed to submit ticket'
+      );
 
-    setTickets([...tickets, newTicket]);
-    setShowForm(false);
-  };
+      setTickets((prev) => [newTicket, ...prev]);
+      setShowForm(false);
+      form.reset();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <div className="dashboard-container">
       <div className="dashboard-card">
-        
+
         <div className="dashboard-header">
           <h1>Tatua Sasa</h1>
-          <button 
-            className="primary-btn" 
-            onClick={() => setShowForm(!showForm)}
+          <button
+            className="primary-btn"
+            onClick={() => { setError(''); setShowForm(!showForm); }}
           >
             {showForm ? "Cancel" : "+ Raise New Ticket"}
           </button>
         </div>
 
+        {error && !showForm && (
+          <p className="error-text" style={{ color: '#A13333', marginBottom: '12px' }}>{error}</p>
+        )}
+
         {!showForm ? (
           <div>
-            {/* --- NEW: Stats Cards UI --- */}
             <div className="stats-container">
               <div className="stat-card">
-                <div className="stat-title">Total Sent</div>
+                <div className="stat-title">Total</div>
                 <div className="stat-value">{totalTickets}</div>
               </div>
               <div className="stat-card pending">
-                <div className="stat-title">Pending</div>
-                <div className="stat-value">{pendingTickets}</div>
+                <div className="stat-title">Open</div>
+                <div className="stat-value">{openTickets}</div>
               </div>
               <div className="stat-card resolved">
                 <div className="stat-title">Resolved</div>
                 <div className="stat-value">{resolvedTickets}</div>
               </div>
             </div>
-            {/* --------------------------- */}
 
             <h2>My Active Tickets</h2>
             <div className="table-responsive">
@@ -74,7 +147,13 @@ export default function StaffDashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {tickets.length === 0 ? (
+                  {loading ? (
+                    <tr>
+                      <td colSpan="3" style={{ textAlign: 'center', padding: '30px', color: '#888' }}>
+                        Loading your tickets…
+                      </td>
+                    </tr>
+                  ) : tickets.length === 0 ? (
                     <tr>
                       <td colSpan="3" style={{ textAlign: 'center', padding: '30px', color: '#888' }}>
                         You have no active tickets. Click "+ Raise New Ticket" to report an issue.
@@ -83,11 +162,11 @@ export default function StaffDashboard() {
                   ) : (
                     tickets.map((ticket) => (
                       <tr key={ticket.id}>
-                        <td>{ticket.subject}</td>
-                        <td>{ticket.date}</td>
+                        <td>{ticket.title}</td>
+                        <td>{new Date(ticket.created_at).toLocaleDateString()}</td>
                         <td>
-                          <span className="status-badge status-pending">
-                            {ticket.status}
+                          <span className={`status-badge status-${ticket.status}`}>
+                            {ticket.status.replace('_', ' ')}
                           </span>
                         </td>
                       </tr>
@@ -98,10 +177,10 @@ export default function StaffDashboard() {
             </div>
           </div>
         ) : (
-          
+
           <form className="ticket-form" onSubmit={handleSubmitTicket}>
             <h2>Raise a New Ticket</h2>
-            
+
             <div className="form-group" style={{ marginBottom: '15px' }}>
               <label htmlFor="subject">Ticket Subject</label>
               <input type="text" id="subject" name="subject" placeholder="e.g., Internet is down" required />
@@ -111,21 +190,19 @@ export default function StaffDashboard() {
             <div className="form-row">
               <div className="form-group">
                 <label htmlFor="category">Category</label>
-                <select id="category" name="category" required>
-                  <option value="">Select a category...</option>
-                  <option value="computer">Computer issues</option>
-                  <option value="network">Network & Wi-Fi</option>
-                  <option value="hardware">Hardware / Peripherals</option>
-                  <option value="software">Software / System Access</option>
+                <select id="category" name="category" required defaultValue="">
+                  <option value="" disabled>Select a category...</option>
+                  {CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>{c.label}</option>
+                  ))}
                 </select>
               </div>
               <div className="form-group">
                 <label htmlFor="priority">Priority</label>
-                <select id="priority" name="priority" required>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="critical">Critical</option>
+                <select id="priority" name="priority" required defaultValue="medium">
+                  {PRIORITIES.map((p) => (
+                    <option key={p.value} value={p.value}>{p.label}</option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -133,29 +210,56 @@ export default function StaffDashboard() {
             <div className="form-row">
               <div className="form-group">
                 <label htmlFor="building">Building</label>
-                <input type="text" id="building" name="building" required />
+                <input
+                  type="text"
+                  id="building"
+                  name="building"
+                  value={building}
+                  onChange={(e) => setBuilding(e.target.value)}
+                  placeholder="e.g. Nairobi Regional Office"
+                  required
+                />
               </div>
               <div className="form-group">
                 <label htmlFor="floor">Floor</label>
-                <input type="text" id="floor" name="floor" required />
+                <input
+                  type="text"
+                  id="floor"
+                  name="floor"
+                  value={floor}
+                  onChange={(e) => setFloor(e.target.value)}
+                  placeholder="e.g. 3rd Floor"
+                />
               </div>
               <div className="form-group">
-                <label htmlFor="room">Room Number</label>
-                <input type="text" id="room" name="room" required />
+                <label htmlFor="room">Room</label>
+                <input
+                  type="text"
+                  id="room"
+                  name="room"
+                  value={room}
+                  onChange={(e) => setRoom(e.target.value)}
+                  placeholder="e.g. KZ-Accounts"
+                  required
+                />
               </div>
             </div>
+            {office && (
+              <span className="help-text" style={{ display: 'block', marginTop: '-10px', marginBottom: '15px' }}>
+                Prefilled from your profile — edit if you're reporting this from somewhere else.
+              </span>
+            )}
 
             <div className="form-group" style={{ marginBottom: '15px' }}>
               <label htmlFor="description">Detailed Description</label>
               <textarea id="description" name="description" rows="4" placeholder="Explain what is happening..." required></textarea>
             </div>
 
-            <div className="form-group" style={{ marginBottom: '25px' }}>
-              <label htmlFor="attachment">Attachment (Optional screenshot or photo)</label>
-              <input type="file" id="attachment" name="attachment" accept="image/*" />
-            </div>
+            {error && <p className="error-text" style={{ color: '#A13333', marginBottom: '15px' }}>{error}</p>}
 
-            <button type="submit" className="primary-btn" style={{ width: '100%' }}>Submit Ticket</button>
+            <button type="submit" className="primary-btn" style={{ width: '100%' }} disabled={submitting}>
+              {submitting ? 'Submitting…' : 'Submit Ticket'}
+            </button>
           </form>
         )}
 

@@ -40,7 +40,7 @@ export default function App() {
 
   return (
     <BrowserRouter>
-      <Navbar />
+      
       <main>
         <Routes>
           <Route path="/" element={<Home />} />

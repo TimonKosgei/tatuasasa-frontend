@@ -1,0 +1,219 @@
+/* staff-dashboard.css */
+
+/* Base Container */
+.dashboard-container {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100vh;
+  padding: 20px 15px; 
+  background-color: #f4f7f6; /* Clean, light background */
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+/* Dashboard Card */
+.dashboard-card {
+  width: 100%;
+  max-width: 1000px; 
+  background: white;
+  padding: 20px; 
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05); /* Softer shadow */
+  box-sizing: border-box;
+}
+
+/* Header */
+.dashboard-header {
+  display: flex;
+  flex-direction: column; 
+  gap: 15px;
+  align-items: stretch;
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+}
+
+.dashboard-header h1 {
+  color: #064732; /* The NEW deep forest green */
+  margin: 0;
+  text-align: center;
+}
+
+/* Primary Button */
+.primary-btn {
+  padding: 12px 20px; 
+  font-size: 16px;
+  font-weight: bold;
+  color: white;
+  background-color: #064732; /* New green */
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+  width: 100%; 
+}
+
+.primary-btn:hover {
+  background-color: #0a5c42; /* Slightly lighter green on hover */
+}
+
+/* --- NEW STATS CARDS --- */
+.stats-container {
+  display: grid;
+  grid-template-columns: 1fr; /* Stacks vertically on mobile by default */
+  gap: 15px;
+  margin-bottom: 30px;
+}
+
+.stat-card {
+  background: #ffffff;
+  padding: 20px;
+  border-radius: 8px;
+  border: 1px solid #eee;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
+  border-top: 4px solid #064732; /* Matches the new brand green */
+}
+
+/* Color accents for specific card statuses */
+.stat-card.pending { border-top-color: #a40606; }
+.stat-card.resolved { border-top-color: #057840; }
+
+.stat-title {
+  font-size: 13px;
+  color: #666;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.stat-value {
+  font-size: 32px;
+  font-weight: bold;
+  color: #333;
+  margin-top: 8px;
+}
+
+/* Media query to put the cards side-by-side on larger screens */
+@media (min-width: 768px) {
+  .stats-container {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+}
+/* ----------------------- */
+
+/* Table Responsive Wrapper */
+.table-responsive {
+  width: 100%;
+  overflow-x: auto; 
+  -webkit-overflow-scrolling: touch; 
+  margin-top: 20px;
+}
+
+/* Table Styles */
+.ticket-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 500px; 
+}
+
+.ticket-table th, 
+.ticket-table td {
+  text-align: left;
+  padding: 12px;
+  border-bottom: 1px solid #eee;
+  font-size: 14px;
+}
+
+.ticket-table th {
+  color: #555;
+  font-weight: 600;
+  white-space: nowrap; 
+}
+
+/* Status Badges */
+.status-badge {
+  padding: 5px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+.status-pending { background-color: #ffeaea; color: #a40606; }
+.status-progress { background-color: #fff4e0; color: #cc8e00; }
+
+/* Form Styles */
+.form-row {
+  display: flex;
+  flex-direction: column; 
+  gap: 15px;
+  margin-bottom: 15px;
+}
+
+.form-group {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.form-group label {
+  margin-bottom: 8px;
+  font-weight: 500;
+  color: #555;
+  font-size: 14px;
+}
+
+.form-group input, 
+.form-group select, 
+.form-group textarea {
+  padding: 12px;
+  font-size: 16px; 
+  border: 1px solid #c2bebe;
+  border-radius: 4px;
+  background-color: #ffffff;
+  color: #333333;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.form-group input:focus, 
+.form-group select:focus, 
+.form-group textarea:focus {
+  outline: none;
+  border-color: #064732; /* Focus matches the new brand green */
+}
+
+.help-text {
+  font-size: 12px;
+  color: #888;
+  margin-top: 4px;
+}
+
+/* Media Queries for Tablet & Desktop */
+@media (min-width: 768px) {
+  .dashboard-container {
+    padding: 40px 20px;
+  }
+
+  .dashboard-card {
+    padding: 30px;
+  }
+
+  .dashboard-header {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .dashboard-header h1 {
+    text-align: left;
+  }
+
+  .primary-btn {
+    width: auto; 
+  }
+
+  .form-row {
+    flex-direction: row;
+  }
+}
