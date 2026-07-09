@@ -42,7 +42,7 @@ function AvailabilityToggle({ isOnline, onToggle, busy }) {
       onClick={onToggle}
       disabled={busy}
       aria-pressed={isOnline}
-      className="flex items-center gap-2 border border-[var(--color-ink)] px-3.5 py-2 text-[13px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+      className="flex w-full items-center justify-center gap-2 border border-[var(--color-ink)] px-3.5 py-2 text-[13px] font-semibold cursor-pointer transition-colors bg-[var(--color-bg)] disabled:opacity-50"
     >
       <span
         className={`inline-block h-2 w-2 rounded-full transition-colors ${
@@ -72,7 +72,7 @@ function SkillsPanel({ skills, catalog, onAddSkill, highlighted }) {
   };
 
   return (
-    <div className={`border p-4 ${highlighted ? "border-[var(--color-ink)] bg-[#f1efe8]" : "border-[var(--color-line)]"}`}>
+    <div className={`border p-4 ${highlighted ? "border-[var(--color-ink)] bg-[#f1efe8]" : "border-[var(--color-line)] bg-[var(--color-bg)]"}`}>
       <div className="flex items-center justify-between">
         <p className="text-[14px] font-semibold">Your skills</p>
         <button onClick={() => setShowPicker(true)} className="text-[12px] font-semibold underline underline-offset-2">
@@ -145,16 +145,50 @@ function TicketDetail({ ticket, onStatusChange }) {
   const [showResolveForm, setShowResolveForm] = useState(false);
   const [steps, setSteps] = useState([""]);
   const [comment, setComment] = useState("");
+  const [assetSearch, setAssetSearch] = useState("");
+  const [assetResults, setAssetResults] = useState([]);
+  const [selectedAssets, setSelectedAssets] = useState([]);
+  const [searching, setSearching] = useState(false);
 
-  async function changeStatus(status, steps, comment) {
+  useEffect(() => {
+    if (!showResolveForm || assetSearch.trim().length < 2) {
+      setAssetResults([]);
+      return;
+    }
+    const timeout = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const results = await apiFetch(`/assets?search=${encodeURIComponent(assetSearch.trim())}`);
+        setAssetResults(results);
+      } catch {
+        setAssetResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 300);
+    return () => clearTimeout(timeout);
+  }, [assetSearch, showResolveForm]);
+
+  function addAsset(asset) {
+    if (selectedAssets.some((a) => a.id === asset.id)) return;
+    setSelectedAssets((prev) => [...prev, asset]);
+    setAssetSearch("");
+    setAssetResults([]);
+  }
+
+  function removeAsset(assetId) {
+    setSelectedAssets((prev) => prev.filter((a) => a.id !== assetId));
+  }
+
+  async function changeStatus(status, steps, comment, asset_ids) {
     setUpdating(true);
     setError("");
     try {
       await apiFetch(`/tickets/${ticket.id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status, steps, comment }),
+        method: "PATCH",
+        body: JSON.stringify({ status, steps, comment, asset_ids }),
       });
-      onStatusChange(ticket.id, status, steps, comment);
+      onStatusChange(ticket.id, status, steps, comment, selectedAssets);
       setShowResolveForm(false);
     } catch (err) {
       setError(err.message ?? "Failed to update ticket");
@@ -170,7 +204,12 @@ function TicketDetail({ ticket, onStatusChange }) {
       setError("Add at least one step describing how this was fixed.");
       return;
     }
-    changeStatus("resolved", cleanSteps, comment.trim() || null);
+    changeStatus(
+      "resolved",
+      cleanSteps,
+      comment.trim() || null,
+      selectedAssets.map((a) => a.id)
+    );
   }
 
   return (
@@ -211,12 +250,12 @@ function TicketDetail({ ticket, onStatusChange }) {
           {!showResolveForm ? (
             <button
               onClick={() => setShowResolveForm(true)}
-              className="w-full border border-[var(--color-ink)] py-2.5 text-[13px] font-semibold"
+              className="w-full border border-[var(--color-ink)] bg-[var(--color-bg)] py-2.5 text-[13px] font-semibold"
             >
               Mark as resolved
             </button>
           ) : (
-            <form onSubmit={submitResolution} className="border border-[var(--color-line)] p-3 space-y-3">
+            <form onSubmit={submitResolution} className="border border-[var(--color-line)] p-3 space-y-3 bg-[var(--color-bg)]">
               <div>
                 <p className="text-[13px] font-semibold">How did you fix this?</p>
                 <p className="text-[12px] text-[var(--color-muted)]">
@@ -258,6 +297,53 @@ function TicketDetail({ ticket, onStatusChange }) {
               </button>
 
               <div>
+                <label className="text-[12px] text-[var(--color-muted)]">
+                  Affected assets <span className="opacity-70">(optional — search by name or tag)</span>
+                </label>
+                <input
+                  value={assetSearch}
+                  onChange={(e) => setAssetSearch(e.target.value)}
+                  placeholder="e.g. LaserJet, or MOICT/IT/2024/00231"
+                  className="mt-1 w-full border border-[var(--color-line)] px-2.5 py-1.5 text-[12px]"
+                />
+                {searching && <p className="mt-1 text-[11px] text-[var(--color-muted)]">Searching…</p>}
+                {assetResults.length > 0 && (
+                  <div className="mt-1 border border-[var(--color-line)] bg-[var(--color-bg)]">
+                    {assetResults.map((asset) => (
+                      <button
+                        type="button"
+                        key={asset.id}
+                        onClick={() => addAsset(asset)}
+                        className="block w-full border-t border-[var(--color-line)] px-2.5 py-1.5 text-left text-[12px] first:border-t-0 hover:bg-[#f1efe8]"
+                      >
+                        {asset.name}
+                        {asset.asset_tag && <span className="text-[var(--color-muted)]"> · {asset.asset_tag}</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {selectedAssets.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {selectedAssets.map((asset) => (
+                      <span
+                        key={asset.id}
+                        className="flex items-center gap-1.5 border border-[var(--color-ink)] px-2 py-1 text-[11px] bg-[var(--color-bg)]"
+                      >
+                        {asset.name}
+                        <button
+                          type="button"
+                          onClick={() => removeAsset(asset.id)}
+                          aria-label={`Remove ${asset.name}`}
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
                 <label className="text-[12px] text-[var(--color-muted)]">Additional comment (optional)</label>
                 <textarea
                   value={comment}
@@ -281,7 +367,7 @@ function TicketDetail({ ticket, onStatusChange }) {
                 <button
                   type="button"
                   onClick={() => setShowResolveForm(false)}
-                  className="border border-[var(--color-ink)] px-4 text-[13px] font-semibold"
+                  className="border border-[var(--color-ink)] px-4 text-[13px] font-semibold bg-[var(--color-bg)]"
                 >
                   Cancel
                 </button>
@@ -309,6 +395,18 @@ function TicketDetail({ ticket, onStatusChange }) {
               <p className="mt-1.5 text-[13px] text-[#27500a]">{ticket.resolution_notes}</p>
             </>
           )}
+          {ticket.affected_assets?.length > 0 && (
+            <>
+              <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#27500a]">Affected assets</p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {ticket.affected_assets.map((asset) => (
+                  <span key={asset.id} className="border border-[#27500a] px-2 py-0.5 text-[11px] text-[#27500a]">
+                    {asset.name}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -323,27 +421,25 @@ export default function TechnicianDashboard() {
   const [togglingOnline, setTogglingOnline] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [userProfile, setUserProfile] = useState(null);
 
   useEffect(() => {
     async function load() {
       try {
         const [t, s, c, me] = await Promise.all([
-          apiFetch('/tickets/assigned'),
-          apiFetch('/technicians/application'),
-          apiFetch('/skills'),
-          {
-      id: "b1111111-1111-1111-1111-111111111111",
-      name: "Brian Mwangi",
-      email: "brian.mwangi@tatuasasa.dev",
-      role: "technician"
-    }
+          apiFetch("/tickets/assigned"),
+          apiFetch("/technicians/skills"),
+          apiFetch("/skills"),
+          apiFetch("/me"),
         ]);
-        setTickets(t); 
-        setSkills(s.skills || []); 
-        setCatalog(c); 
-        setIsOnline(me.is_online);
+        setTickets(t);
+        setSkills(s);
+        setCatalog(c);
+        setUserProfile(me);
+        setIsOnline(me.is_online ?? false);
       } catch (err) {
-        console.error("Failed to load dashboard data", err);
+        setLoadError(err.message ?? "Failed to load dashboard");
       } finally {
         setLoading(false);
       }
@@ -352,49 +448,63 @@ export default function TechnicianDashboard() {
   }, []);
 
   const hasTickets = tickets.length > 0;
-  const selectedTicket = tickets.find((t) => t.id === selectedId) || tickets[0];
+  const [selectedTicket, setSelectedTicket] = useState(null);
+
+  useEffect(() => {
+    const summaryId = selectedId ?? tickets[0]?.id;
+    if (!summaryId) {
+      setSelectedTicket(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch(`/tickets/${summaryId}`)
+      .then((full) => {
+        if (!cancelled) setSelectedTicket(full);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedTicket(tickets.find((t) => t.id === summaryId) ?? null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, tickets]);
 
   async function toggleOnline() {
     setTogglingOnline(true);
     try {
-      await apiFetch('/technicians/me/availability', {
-        method: 'PATCH', 
+      const result = await apiFetch("/technicians/me/availability", {
+        method: "PATCH",
         body: JSON.stringify({ is_online: !isOnline }),
       });
-      setIsOnline((v) => !v);
-    } catch (err) {
-      console.error("Failed to toggle status", err);
+      setIsOnline(result.is_online);
+    } catch {
+      // leave isOnline unchanged on failure
     } finally {
       setTogglingOnline(false);
     }
   }
 
-  function handleStatusChange(ticketId, status, steps, comment) {
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === ticketId
-          ? {
-              ...t,
-              status,
-              resolution_steps: steps
-                ? steps.map((description, i) => ({ step_number: i + 1, description }))
-                : t.resolution_steps,
-              resolution_notes: comment !== undefined ? comment : t.resolution_notes,
-            }
-          : t
-      )
-    );
+  function handleStatusChange(ticketId, status, steps, comment, affected_assets) {
+    const merge = (t) => ({
+      ...t,
+      status,
+      resolution_steps: steps ? steps.map((description, i) => ({ step_number: i + 1, description })) : t.resolution_steps,
+      resolution_notes: comment !== undefined ? comment : t.resolution_notes,
+      affected_assets: affected_assets ?? t.affected_assets,
+    });
+    setTickets((prev) => prev.map((t) => (t.id === ticketId ? merge(t) : t)));
+    setSelectedTicket((prev) => (prev && prev.id === ticketId ? merge(prev) : prev));
   }
 
   async function handleAddSkill(newSkill) {
     try {
-      await apiFetch('/technicians/skills', { 
-        method: 'POST', 
-        body: JSON.stringify(newSkill) 
+      await apiFetch("/technicians/skills", {
+        method: "POST",
+        body: JSON.stringify({ skill_id: newSkill.skill_id, level: newSkill.level }),
       });
       setSkills((prev) => [...prev, newSkill]);
     } catch (err) {
-      console.error("Failed to add skill", err);
+      setLoadError(err.message ?? "Failed to save skill");
     }
   }
 
@@ -402,54 +512,78 @@ export default function TechnicianDashboard() {
     return <div className="mx-auto max-w-[1000px] px-6 py-8 text-[13px] text-[var(--color-muted)]">Loading…</div>;
   }
 
+  const techName = userProfile?.name || "Technician";
+
   return (
-    <article className="mx-auto max-w-[1000px] px-6 py-8">
-      <div className="mb-6 flex items-start justify-between">
+    <div className="flex flex-col md:flex-row min-h-screen w-full bg-[#FAF9F6]">
+      {/* Sidebar Section */}
+      <aside className="w-full md:w-[280px] border-b md:border-b-0 md:border-r border-[var(--color-line)] p-6 flex flex-col gap-6 bg-[#F4F1EA]">
         <div>
-          <h1 className="text-[22px] font-bold tracking-tight">
-            {hasTickets ? "My queue" : "Welcome"}
+          <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--color-muted)]">Logged In As</p>
+          <h2 className="text-[16px] font-bold mt-1 text-[var(--color-ink)]">Welcome, {techName}</h2>
+        </div>
+
+        <div className="w-full">
+          <AvailabilityToggle isOnline={isOnline} onToggle={toggleOnline} busy={togglingOnline} />
+        </div>
+
+        <hr className="border-[var(--color-line)]" />
+
+        <div className="flex-1">
+          <SkillsPanel skills={skills} catalog={catalog} highlighted={!hasTickets} onAddSkill={handleAddSkill} />
+        </div>
+      </aside>
+
+      {/* Main Content Dashboard Area */}
+      <main className="flex-1 px-6 py-8 max-w-[800px]">
+        <div className="mb-6">
+          <h1 className="text-[22px] font-bold tracking-tight text-[var(--color-ink)]">
+            {hasTickets ? "My queue" : "Dashboard Queue"}
           </h1>
           <p className="mt-1 text-[13px] text-[var(--color-muted)]">
             {hasTickets
               ? "One place for everything assigned to you."
-              : "Add your skills below and go online to start receiving tickets."}
+              : "Go online in your sidebar setup to start receiving ticket requests matching your profiles."}
           </p>
         </div>
-        <AvailabilityToggle isOnline={isOnline} onToggle={toggleOnline} busy={togglingOnline} />
-      </div>
 
-      {!hasTickets && (
-        <div className="border border-[var(--color-line)] p-8 text-center">
-          <p className="text-[14px] font-semibold">No tickets assigned yet</p>
-          <p className="mt-1 text-[12px] text-[var(--color-muted)]">
-            Tickets matching your skills will show up here once you're online.
-          </p>
-        </div>
-      )}
+        {loadError && (
+          <p className="mb-4 border border-[#a32d2d] bg-[#fbeaea] px-3 py-2 text-[12px] text-[#a32d2d]">{loadError}</p>
+        )}
 
-      {hasTickets && (
-        <div className="grid grid-cols-1 border border-[var(--color-ink)] md:grid-cols-[200px_1fr]">
-          <div className="border-b border-[var(--color-ink)] md:border-b-0 md:border-r">
-            <p className="px-3.5 pb-2 pt-3 text-[12px] text-[var(--color-muted)]">Assigned tickets</p>
-            {tickets.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setSelectedId(t.id)}
-                className={`block w-full border-t border-[var(--color-line)] px-3.5 py-3 text-left text-[13px] font-semibold ${
-                  t.id === selectedTicket?.id ? "bg-[#f1efe8]" : "bg-transparent"
-                }`}
-              >
-                {t.title}
-              </button>
-            ))}
+        {!hasTickets && (
+          <div className="border border-[var(--color-line)] p-8 text-center bg-[var(--color-bg)]">
+            <p className="text-[14px] font-semibold">No tickets assigned yet</p>
+            <p className="mt-1 text-[12px] text-[var(--color-muted)]">
+              Tickets matching your skill categories will show up here as soon as they are assigned.
+            </p>
           </div>
-          <TicketDetail key={selectedTicket.id} ticket={selectedTicket} onStatusChange={handleStatusChange} />
-        </div>
-      )}
+        )}
 
-      <div className="mt-4">
-        <SkillsPanel skills={skills} catalog={catalog} highlighted={!hasTickets} onAddSkill={handleAddSkill} />
-      </div>
-    </article>
+        {hasTickets && (
+          <div className="grid grid-cols-1 border border-[var(--color-ink)] md:grid-cols-[200px_1fr] bg-[var(--color-bg)]">
+            <div className="border-b border-[var(--color-ink)] md:border-b-0 md:border-r">
+              <p className="px-3.5 pb-2 pt-3 text-[12px] text-[var(--color-muted)]">Assigned tickets</p>
+              {tickets.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setSelectedId(t.id)}
+                  className={`block w-full border-t border-[var(--color-line)] px-3.5 py-3 text-left text-[13px] font-semibold ${
+                    t.id === selectedTicket?.id ? "bg-[#f1efe8]" : "bg-transparent"
+                  }`}
+                >
+                  {t.title}
+                </button>
+              ))}
+            </div>
+            {selectedTicket ? (
+              <TicketDetail key={selectedTicket.id} ticket={selectedTicket} onStatusChange={handleStatusChange} />
+            ) : (
+              <p className="p-5 text-[12px] text-[var(--color-muted)]">Loading ticket…</p>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
   );
 }
