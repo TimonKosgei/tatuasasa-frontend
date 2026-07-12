@@ -35,6 +35,8 @@ import StaffDashboard from "./pages/dashboard/StaffDashboard";
 import SupervisorDashboard from "./pages/dashboard/SupervisorDashboard";
 import AdminDashboard from "./pages/dashboard/AdminDashboard";
 
+//settings pages
+import StaffSettingsPanel from "./pages/dashboard/StaffSettingsPanel"
 
 export default function App() {
 

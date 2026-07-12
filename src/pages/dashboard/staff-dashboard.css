@@ -7,36 +7,82 @@
   align-items: flex-start;
   min-height: 100vh;
   padding: 20px 15px; 
-  background-color: #f4f7f6; /* Clean, light background */
-  font-family: system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-page); 
 }
 
-/* Dashboard Card */
 .dashboard-card {
   width: 100%;
   max-width: 1000px; 
-  background: white;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
   padding: 20px; 
   border-radius: 8px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05); /* Softer shadow */
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05); 
   box-sizing: border-box;
 }
 
-/* Header */
+/* Responsive Header Navigation */
 .dashboard-header {
   display: flex;
   flex-direction: column; 
-  gap: 15px;
-  align-items: stretch;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--border-color);
   padding-bottom: 20px;
   margin-bottom: 20px;
 }
 
-.dashboard-header h1 {
-  color: #064732; /* The NEW deep forest green */
+.header-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+}
+
+.header-top h1 {
+  color: var(--brand-text); 
   margin: 0;
-  text-align: center;
+}
+
+.menu-toggle {
+  display: block; 
+  background: none;
+  border: none;
+  color: var(--brand-text);
+  cursor: pointer;
+  padding: 5px;
+}
+
+.header-nav {
+  display: none; 
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 15px;
+  width: 100%;
+}
+
+.header-nav.open {
+  display: flex;
+}
+
+.nav-tab {
+  background: none;
+  border: none;
+  padding: 10px 15px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-align: left;
+  border-radius: 4px;
+  transition: all 0.2s;
+}
+
+.nav-tab:hover {
+  background: var(--sidebar-hover);
+}
+
+.nav-tab.active {
+  color: var(--brand-text);
+  background: var(--sidebar-active);
 }
 
 /* Primary Button */
@@ -45,42 +91,41 @@
   font-size: 16px;
   font-weight: bold;
   color: white;
-  background-color: #064732; /* New green */
+  background-color: var(--brand-bg); 
   border: none;
   border-radius: 4px;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: opacity 0.2s;
   width: 100%; 
 }
 
 .primary-btn:hover {
-  background-color: #0a5c42; /* Slightly lighter green on hover */
+  opacity: 0.9;
 }
 
-/* --- NEW STATS CARDS --- */
+/* STATS CARDS */
 .stats-container {
   display: grid;
-  grid-template-columns: 1fr; /* Stacks vertically on mobile by default */
+  grid-template-columns: 1fr; 
   gap: 15px;
   margin-bottom: 30px;
 }
 
 .stat-card {
-  background: #ffffff;
+  background: var(--bg-card);
   padding: 20px;
   border-radius: 8px;
-  border: 1px solid #eee;
+  border: 1px solid var(--border-color);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
-  border-top: 4px solid #064732; /* Matches the new brand green */
+  border-top: 4px solid var(--brand-bg); 
 }
 
-/* Color accents for specific card statuses */
-.stat-card.pending { border-top-color: #a40606; }
-.stat-card.resolved { border-top-color: #057840; }
+.stat-card.pending { border-top-color: #ef4444; } 
+.stat-card.resolved { border-top-color: var(--brand-text); }
 
 .stat-title {
   font-size: 13px;
-  color: #666;
+  color: var(--text-muted);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -89,18 +134,9 @@
 .stat-value {
   font-size: 32px;
   font-weight: bold;
-  color: #333;
+  color: var(--text-main);
   margin-top: 8px;
 }
-
-/* Media query to put the cards side-by-side on larger screens */
-@media (min-width: 768px) {
-  .stats-container {
-    grid-template-columns: repeat(3, 1fr);
-    gap: 20px;
-  }
-}
-/* ----------------------- */
 
 /* Table Responsive Wrapper */
 .table-responsive {
@@ -121,12 +157,13 @@
 .ticket-table td {
   text-align: left;
   padding: 12px;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--border-color);
   font-size: 14px;
+  color: var(--text-main);
 }
 
 .ticket-table th {
-  color: #555;
+  color: var(--text-muted);
   font-weight: 600;
   white-space: nowrap; 
 }
@@ -139,8 +176,8 @@
   font-weight: bold;
   white-space: nowrap;
 }
-.status-pending { background-color: #ffeaea; color: #a40606; }
-.status-progress { background-color: #fff4e0; color: #cc8e00; }
+.status-pending { background-color: rgba(239, 68, 68, 0.1); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.2); }
+.status-progress { background-color: rgba(245, 158, 11, 0.1); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.2); }
 
 /* Form Styles */
 .form-row {
@@ -159,7 +196,7 @@
 .form-group label {
   margin-bottom: 8px;
   font-weight: 500;
-  color: #555;
+  color: var(--text-muted);
   font-size: 14px;
 }
 
@@ -168,24 +205,30 @@
 .form-group textarea {
   padding: 12px;
   font-size: 16px; 
-  border: 1px solid #c2bebe;
+  border: 1px solid var(--border-input);
   border-radius: 4px;
-  background-color: #ffffff;
-  color: #333333;
+  background-color: var(--input-bg);
+  color: var(--text-main);
   width: 100%;
   box-sizing: border-box;
+  transition: border-color 0.2s ease;
 }
 
 .form-group input:focus, 
 .form-group select:focus, 
 .form-group textarea:focus {
   outline: none;
-  border-color: #064732; /* Focus matches the new brand green */
+  border-color: var(--brand-text); 
+}
+
+.form-group select option {
+  background-color: var(--bg-card);
+  color: var(--text-main);
 }
 
 .help-text {
   font-size: 12px;
-  color: #888;
+  color: var(--text-muted);
   margin-top: 4px;
 }
 
@@ -194,25 +237,36 @@
   .dashboard-container {
     padding: 40px 20px;
   }
-
   .dashboard-card {
     padding: 30px;
   }
-
   .dashboard-header {
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
   }
-
   .dashboard-header h1 {
     text-align: left;
   }
-
+  .header-top {
+    width: auto;
+  }
+  .menu-toggle {
+    display: none; 
+  }
+  .header-nav {
+    display: flex;
+    flex-direction: row;
+    width: auto;
+    margin-top: 0;
+  }
   .primary-btn {
     width: auto; 
   }
-
+  .stats-container {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
   .form-row {
     flex-direction: row;
   }
