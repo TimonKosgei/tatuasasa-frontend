@@ -7,4 +7,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  // --- FIXED: Nest allowedHosts inside the server object ---
+  server: {
+    allowedHosts: true, // Adding a dot allows subdomains too
+  }
 })

@@ -1,127 +1,496 @@
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../../config/api";
 
 /*
-  Tatua Sasa — Technician Dashboard
-  ----------------------------------
-  Corrected from an earlier draft that was mislabeled "SupervisorDashboard" —
-  everything here (accepting jobs, working a ticket, marking resolved) is
-  technician-facing, not supervisor-facing.
-
-  Status vocabulary matches the real ticket_status enum:
-    open -> assigned -> in_progress -> resolved (closed is supervisor-only)
-  "Rejected" and "escalated" from the earlier draft aren't real statuses yet —
-  removed rather than left implying capability the backend doesn't have.
-
-  Live chat and "Ask Tatua Sasa AI" are real planned features, not scrapped —
-  they're intentionally left visible but inert (disabled, "Coming soon") so the
-  UI doesn't promise something that silently does nothing when clicked.
-
-  What IS real and wired in this version: when a technician marks a ticket
-  resolved, they must record the steps they took and a comment. This is
-  stored in tickets.resolution_notes — the intended source data for training
-  an AI assistant later, so it's worth capturing accurately now even before
-  anything reads it back.
+  AUTOMATIC SWITCH: this still starts with an empty `jobs` array to simulate a
+  brand-new technician. Replace the useState([]) below with a real fetch once
+  a backend exists (see comments further down). The "Simulate: assign a job"
+  button is demo-only — delete it once real assignment exists.
 */
 
-const STATUS_LABEL = {
-  assigned: "Awaiting you to start",
-  in_progress: "In progress",
-  resolved: "Resolved",
+const demoJob = {
+  id: 0,
+  title: "Fix printer, ICT office",
+  ticket: "Ticket #204 — from Grace A.",
+  location: "Telposta Towers, 7th floor, ICT office",
+  staffName: "Grace",
+  description: "The printer keeps jamming on every third page, tried restarting it twice.",
+  fileName: "printer_error.jpg",
+  aiAnswer: "Similar tickets were fixed by replacing the fuser unit — bring a spare.",
+  initialMessages: [
+    { from: "staff", text: "Any update? The printer is down again." },
+    { from: "me", text: "On my way now, bringing a spare part." },
+  ],
+  feedback: '"Fixed in 20 minutes, thank you!"',
 };
 
-const STATUS_CLASSES = {
-  assigned: "bg-[#faeeda] text-[#854f0b]",
-  in_progress: "bg-[#e6f1fb] text-[#185fa5]",
-  resolved: "bg-[#eaf3de] text-[#27500a]",
-};
+const avatarOptions = ["headset", "laptop", "wrench"];
 
-function AvailabilityToggle({ isOnline, onToggle, busy }) {
+const knowledgeBaseArticles = [
+  { title: "Clearing a recurring paper jam on tray 2", category: "Technician fixes", time: "4 min read" },
+  { title: "Diagnosing a VPN certificate failure", category: "Technician fixes", time: "5 min read" },
+  { title: "Fixing intermittent WiFi drops on the 3rd floor", category: "Technician fixes", time: "3 min read" },
+  { title: "Resetting a locked employee login without escalation", category: "Account", time: "2 min read" },
+  { title: "Replacing a failed fuser unit, step by step", category: "Technician fixes", time: "6 min read" },
+  { title: "Understanding your first response time metric", category: "Reports", time: "8 min read" },
+];
+
+function buildJobFromTicket(ticket) {
+  const locationParts = [ticket.location_building, ticket.location_floor, ticket.location_room].filter(Boolean);
+
+  return {
+    id: ticket.id,
+    ticketId: ticket.id,
+    title: ticket.title || "Support request",
+    ticket: `Ticket #${ticket.id}`,
+    location: locationParts.length ? locationParts.join(", ") : "Office",
+    staffName: "Staff",
+    description: ticket.description || "No details provided.",
+    fileName: "",
+    aiAnswer: "Ask Tatua Sasa AI for guidance.",
+    initialMessages: [],
+    feedback: "Thanks for the update.",
+  };
+}
+
+function AvatarIcon({ kind, size = 22 }) {
+  const paths = {
+    headset: (
+      <path d="M4 13a8 8 0 0116 0v4a2 2 0 01-2 2h-1v-6h3M4 13v6h3v-6H4a2 2 0 002-2" />
+    ),
+    laptop: <path d="M4 6h16v10H4zM2 18h20" />,
+    wrench: <path d="M14 7a3 3 0 11-4 4l-6 6 2 2 6-6a3 3 0 114-4z" />,
+  };
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      {paths[kind] || paths.headset}
+    </svg>
+  );
+}
+
+function StatusToggle({ active, onToggle, accent }) {
   return (
     <button
       onClick={onToggle}
-      disabled={busy}
-      aria-pressed={isOnline}
-      className="flex w-full items-center justify-center gap-2 border border-[var(--color-ink)] px-3.5 py-2 text-[13px] font-semibold cursor-pointer transition-colors bg-[var(--color-bg)] disabled:opacity-50"
+      className="flex items-center gap-2 border px-3 py-2 text-[13px] font-semibold"
+      style={{ borderColor: accent }}
     >
       <span
-        className={`inline-block h-2 w-2 rounded-full transition-colors ${
-          isOnline ? "bg-[#27500a]" : "bg-[var(--color-muted)]"
-        }`}
+        className="inline-block h-2 w-2 rounded-full"
+        style={{ background: active ? accent : "var(--color-muted)" }}
       />
-      {isOnline ? "Online" : "Offline"}
+      {active ? "Active" : "Away"}
     </button>
   );
 }
 
-function SkillsPanel({ skills, catalog, onAddSkill, highlighted }) {
-  const [showPicker, setShowPicker] = useState(false);
-  const [skillId, setSkillId] = useState("");
-  const [level, setLevel] = useState(2);
+function JobDetail({ job, accent, onAccent, onAccept, onReject, onEscalate, onResolve, onAskAi }) {
+  const [stage, setStage] = useState("pending");
+  const [chatOpen, setChatOpen] = useState(false);
+  const [messages, setMessages] = useState(job.initialMessages);
+  const [chatInput, setChatInput] = useState("");
+  const [aiAsked, setAiAsked] = useState(false);
+  const [aiInput, setAiInput] = useState("");
+  const [assetNumber, setAssetNumber] = useState("");
+  const [steps, setSteps] = useState([""]);
+  const [duration, setDuration] = useState("");
+  const [published, setPublished] = useState(false);
+  const [savedOnly, setSavedOnly] = useState(false);
+  const stepRefs = useRef([]);
 
-  const usedIds = skills.map((s) => s.skill_id);
-  const available = catalog.filter((s) => !usedIds.includes(s.id));
+  const sendMessage = () => {
+    if (!chatInput.trim()) return;
+    setMessages((m) => [...m, { from: "me", text: chatInput.trim() }]);
+    setChatInput("");
+  };
 
-  const addSkill = () => {
-    if (!skillId) return;
-    const skill = catalog.find((s) => s.id === Number(skillId));
-    onAddSkill({ skill_id: skill.id, name: skill.name, category: skill.category, level });
-    setSkillId("");
-    setLevel(2);
-    setShowPicker(false);
+  const updateStep = (i, val) => {
+    setSteps((s) => s.map((v, idx) => (idx === i ? val : v)));
+  };
+
+  const appendStep = () => {
+    const nextSteps = [...steps, ""];
+    setSteps(nextSteps);
+    requestAnimationFrame(() => {
+      stepRefs.current[nextSteps.length - 1]?.focus();
+    });
+  };
+
+  const handleStepKeyDown = (event, index) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      appendStep();
+      return;
+    }
+
+    if (event.key === "Backspace" && !event.currentTarget.value && index > 0) {
+      event.preventDefault();
+      const nextSteps = steps.filter((_, idx) => idx !== index);
+      setSteps(nextSteps);
+      requestAnimationFrame(() => {
+        stepRefs.current[Math.max(0, Math.min(index - 1, nextSteps.length - 1))]?.focus();
+      });
+    }
+  };
+
+  const handleAccept = async () => {
+    try {
+      await onAccept?.(job.ticketId ?? job.id);
+      setStage("working");
+    } catch (err) {
+      // Keep the UI state unchanged if the API call fails.
+    }
+  };
+
+  const handleReject = async () => {
+    try {
+      await onReject?.(job.ticketId ?? job.id);
+      setStage("rejected");
+    } catch (err) {
+      // Keep the UI state unchanged if the API call fails.
+    }
+  };
+
+  const handleEscalate = async () => {
+    try {
+      await onEscalate?.(job.ticketId ?? job.id);
+      setStage("escalated");
+    } catch (err) {
+      // Keep the UI state unchanged if the API call fails.
+    }
+  };
+
+  const handleResolve = async (isPublished) => {
+    const cleanedSteps = steps.map((s) => s.trim()).filter(Boolean);
+    if (!cleanedSteps.length) return;
+
+    try {
+      await onResolve?.({
+        ticketId: job.ticketId ?? job.id,
+        steps: cleanedSteps,
+        comment: `Time spent: ${duration || "n/a"}. Notes: ${assetNumber || "n/a"}`,
+      });
+      if (isPublished) {
+        setPublished(true);
+      } else {
+        setSavedOnly(true);
+      }
+    } catch (err) {
+      // Keep the UI state unchanged if the API call fails.
+    }
+  };
+
+  const handleAskAi = async () => {
+    if (!onAskAi) {
+      setAiAsked(true);
+      return;
+    }
+
+    try {
+      const response = await onAskAi(aiInput.trim());
+      const answer = typeof response === "string" ? response : response?.answer || response?.message || job.aiAnswer;
+      setAiAsked(true);
+      if (answer) {
+        setAiInput(answer);
+      }
+    } catch (err) {
+      setAiAsked(true);
+      setAiInput(err.message || "Unable to load guidance.");
+    }
+  };
+
+  const resolved = published || savedOnly;
+
+  const statusLabel = {
+    pending: "Awaiting response",
+    rejected: "Rejected — reassigning",
+    working: "In progress",
+    resolving: "In progress",
+    escalated: "Escalated",
+  }[stage] || (resolved ? "Resolved" : "In progress");
+
+  const statusStyle = {
+    pending: { background: "var(--color-line)", color: "var(--color-muted)" },
+    rejected: { background: "#fbeaea", color: "#a32d2d" },
+    escalated: { background: "#faeeda", color: "#854f0b" },
+  }[stage] || (resolved
+    ? { background: "#eaf3de", color: "#27500a" }
+    : { background: "#e6f1fb", color: "#185fa5" });
+
+  return (
+    <div className="p-4 sm:p-5">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-[16px] font-semibold">{job.title}</p>
+          <p className="mt-1 text-[13px] text-[var(--color-muted)]">{job.ticket}</p>
+          <p className="mt-1 flex items-center gap-1 text-[13px] text-[var(--color-muted)]">
+            📍 {job.location}
+          </p>
+        </div>
+        <span className="w-fit px-3 py-1 text-[12px] font-medium" style={statusStyle}>
+          {resolved ? "Resolved" : statusLabel}
+        </span>
+      </div>
+
+      {stage === "pending" && (
+        <div className="mt-4 flex gap-2">
+          <button
+            onClick={handleAccept}
+            className="flex-1 border py-2.5 text-[14px] font-semibold"
+            style={{ background: accent, borderColor: accent, color: onAccent }}
+          >
+            Accept
+          </button>
+          <button
+            onClick={handleReject}
+            className="flex-1 border border-[var(--color-line)] py-2.5 text-[14px] font-semibold"
+          >
+            Reject
+          </button>
+        </div>
+      )}
+
+      {stage !== "pending" && stage !== "rejected" && (
+        <div className="mt-4 space-y-3">
+          {stage === "escalated" && (
+            <div className="bg-[#faeeda] p-3">
+              <p className="text-[14px] font-semibold text-[#854f0b]">Escalated to a supervisor</p>
+              <p className="mt-1 text-[13px] text-[#854f0b]">
+                You can keep working on it while you wait for a response.
+              </p>
+            </div>
+          )}
+
+          <div className="bg-[#f7f7f7] p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-muted)]">
+              What {job.staffName} said
+            </p>
+            <p className="mt-1.5 text-[14px] text-[var(--color-muted)]">"{job.description}"</p>
+            {job.fileName && (
+              <div className="mt-2 flex w-fit items-center gap-2 border border-[var(--color-line)] px-2.5 py-1.5">
+                <span className="text-[12px] text-[var(--color-muted)]">📎 {job.fileName}</span>
+              </div>
+            )}
+          </div>
+
+          <button
+            onClick={() => setChatOpen((o) => !o)}
+            className="flex w-full items-center gap-2 bg-[#e6f1fb] px-3 py-2.5 text-left"
+          >
+            <span className="flex-1 text-[13px] text-[#185fa5]">
+              {job.staffName} has opened a live chat with you
+            </span>
+            <span className="text-[13px] text-[#185fa5]">{chatOpen ? "▲" : "▼"}</span>
+          </button>
+
+          {chatOpen && (
+            <div className="border border-[var(--color-line)] p-3">
+              <div className="flex max-h-[150px] flex-col gap-1.5 overflow-y-auto">
+                {messages.map((m, i) => (
+                  <div
+                    key={i}
+                    className="max-w-[80%] px-2.5 py-2 text-[13px]"
+                    style={
+                      m.from === "me"
+                        ? { alignSelf: "flex-end", background: accent, color: onAccent }
+                        : { alignSelf: "flex-start", background: "#f1efe8" }
+                    }
+                  >
+                    {m.text}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2.5 flex gap-2">
+                <input
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && sendMessage()}
+                  placeholder={`Reply to ${job.staffName}…`}
+                  className="min-w-0 flex-1 border border-[var(--color-line)] px-2.5 py-2 text-[14px]"
+                />
+                <button onClick={sendMessage} className="border border-[var(--color-ink)] px-3 text-[13px] font-semibold">
+                  Send
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="border border-dashed border-[var(--color-line)] p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-muted)]">
+              Ask Tatua Sasa AI
+            </p>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <input
+                value={aiInput}
+                onChange={(e) => setAiInput(e.target.value)}
+                placeholder="What usually fixes this?"
+                className="min-w-0 flex-1 border border-[var(--color-line)] px-2.5 py-2 text-[14px]"
+              />
+              <button
+                onClick={handleAskAi}
+                className="border border-[var(--color-ink)] px-3 py-2 text-[13px] font-semibold"
+              >
+                Ask
+              </button>
+            </div>
+            {aiAsked && <p className="mt-2 text-[13px] text-[var(--color-muted)]">{aiInput}</p>}
+          </div>
+
+          {!resolved && stage !== "resolving" && (
+            <div className="flex items-center gap-2 px-3 py-2.5" style={{ background: "#e6f1fb" }}>
+              <span className="inline-block h-2 w-2 rounded-full" style={{ background: "#185fa5" }} />
+              <span className="text-[13px]" style={{ color: "#185fa5" }}>
+                In progress — {job.staffName} will be notified once this is resolved
+              </span>
+            </div>
+          )}
+
+          {!resolved && stage !== "resolving" && (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                onClick={handleEscalate}
+                className="flex-1 border py-2.5 text-[14px] font-semibold"
+                style={{ background: "#faeeda", color: "#854f0b", borderColor: "#854f0b" }}
+              >
+                Escalate issue
+              </button>
+              <button
+                onClick={() => setStage("resolving")}
+                className="flex-1 border py-2.5 text-[14px] font-semibold"
+                style={{ background: accent, borderColor: accent, color: onAccent }}
+              >
+                Mark as resolved
+              </button>
+            </div>
+          )}
+
+          {stage === "resolving" && !resolved && (
+            <div className="bg-[#f7f7f7] p-4">
+              <p className="text-[15px] font-semibold">Add this to the knowledge base</p>
+
+              <label className="mt-3 block text-[12px] text-[var(--color-muted)]">
+                Asset number, for inventory (optional)
+              </label>
+              <input
+                value={assetNumber}
+                onChange={(e) => setAssetNumber(e.target.value)}
+                placeholder="AST-2291"
+                className="mt-1 w-full border border-[var(--color-line)] px-2.5 py-2 text-[14px]"
+              />
+
+              <p className="mt-3 text-[12px] text-[var(--color-muted)]">Steps</p>
+              <div className="mt-1.5 flex flex-col gap-2">
+                {steps.map((s, i) => (
+                  <input
+                    key={i}
+                    ref={(el) => {
+                      stepRefs.current[i] = el;
+                    }}
+                    value={s}
+                    onChange={(e) => updateStep(i, e.target.value)}
+                    onKeyDown={(e) => handleStepKeyDown(e, i)}
+                    placeholder={`Step ${i + 1}`}
+                    className="w-full border border-[var(--color-line)] px-2.5 py-2 text-[14px]"
+                  />
+                ))}
+              </div>
+              <button
+                onClick={appendStep}
+                className="mt-2 text-[13px] font-semibold underline underline-offset-2"
+              >
+                + Add another step
+              </button>
+
+              <label className="mt-3 block text-[12px] text-[var(--color-muted)]">
+                How long did this take?
+              </label>
+              <input
+                value={duration}
+                onChange={(e) => setDuration(e.target.value)}
+                placeholder="20 minutes"
+                className="mt-1 w-full border border-[var(--color-line)] px-2.5 py-2 text-[14px]"
+              />
+
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <button
+                  onClick={() => handleResolve(true)}
+                  className="flex-1 border py-2.5 text-[14px] font-semibold"
+                  style={{ background: accent, borderColor: accent, color: onAccent }}
+                >
+                  Publish article
+                </button>
+                <button
+                  onClick={() => handleResolve(false)}
+                  className="flex-1 border border-[var(--color-ink)] py-2.5 text-[14px] font-semibold"
+                >
+                  Save and mark as done
+                </button>
+              </div>
+            </div>
+          )}
+
+          {published && (
+            <p className="text-[13px] text-[#27500a]">Article added to the knowledge base.</p>
+          )}
+
+          {resolved && (
+            <div className="bg-[#eaf3de] p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#27500a]">
+                Feedback from {job.staffName}
+              </p>
+              <p className="mt-1.5 text-[14px] text-[#27500a]">{job.feedback}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SkillsPanel({ skills, onAddSkill }) {
+  const [showInput, setShowInput] = useState(false);
+  const [value, setValue] = useState("");
+
+  const addSkill = async () => {
+    if (!value.trim()) return;
+    await onAddSkill(value.trim());
+    setValue("");
+    setShowInput(false);
   };
 
   return (
-    <div className={`border p-4 ${highlighted ? "border-[var(--color-ink)] bg-[#f1efe8]" : "border-[var(--color-line)] bg-[var(--color-bg)]"}`}>
+    <div className="border border-[var(--color-line)] p-4">
       <div className="flex items-center justify-between">
-        <p className="text-[14px] font-semibold">Your skills</p>
-        <button onClick={() => setShowPicker(true)} className="text-[12px] font-semibold underline underline-offset-2">
+        <p className="text-[15px] font-semibold">Your skills</p>
+        <button onClick={() => setShowInput(true)} className="text-[13px] font-semibold underline underline-offset-2">
           + Add skill
         </button>
       </div>
-
       <div className="mt-2.5">
         {skills.length === 0 ? (
-          <p className="text-[12px] text-[var(--color-muted)]">
-            No skills added yet. Add at least one to start receiving tickets.
-          </p>
+          <p className="text-[13px] text-[var(--color-muted)]">No skills added yet.</p>
         ) : (
-          <table className="w-full text-[12px]">
+          <table className="w-full text-[13px]">
             <tbody>
-              {skills.map((s) => (
-                <tr key={s.skill_id}>
-                  <td className="border-t border-[var(--color-line)] py-1.5">{s.name}</td>
-                  <td className="border-t border-[var(--color-line)] py-1.5 text-right text-[var(--color-muted)]">
-                    {"●".repeat(s.level)}{"○".repeat(3 - s.level)}
-                  </td>
+              {skills.map((s, i) => (
+                <tr key={i}>
+                  <td className="border-t border-[var(--color-line)] py-1.5">{s}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </div>
-
-      {showPicker && (
-        <div className="mt-2.5 flex flex-col gap-2">
-          <select value={skillId} onChange={(e) => setSkillId(e.target.value)} className="border border-[var(--color-line)] px-2.5 py-1.5 text-[12px]">
-            <option value="" disabled>Choose a skill…</option>
-            {available.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-          <div className="flex items-center gap-2">
-            <span className="text-[12px] text-[var(--color-muted)]">Proficiency</span>
-            {[1, 2, 3].map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setLevel(n)}
-                className={`h-3.5 w-3.5 rounded-full border border-[var(--color-ink)] ${n <= level ? "bg-[var(--color-ink)]" : "bg-transparent"}`}
-                aria-label={`Set proficiency to ${n}`}
-              />
-            ))}
-          </div>
-          <button onClick={addSkill} className="border border-[var(--color-ink)] bg-[var(--color-ink)] px-3 py-1.5 text-[12px] font-semibold text-[var(--color-bg)]">
+      {showInput && (
+        <div className="mt-2.5 flex gap-2">
+          <input
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && addSkill()}
+            placeholder="Networking"
+            className="min-w-0 flex-1 border border-[var(--color-line)] px-2.5 py-2 text-[14px]"
+          />
+          <button onClick={addSkill} className="border border-[var(--color-ink)] bg-[var(--color-ink)] px-3 text-[13px] font-semibold text-[var(--color-bg)]">
             Save
           </button>
         </div>
@@ -130,460 +499,427 @@ function SkillsPanel({ skills, catalog, onAddSkill, highlighted }) {
   );
 }
 
-function InertFeatureBanner({ label }) {
-  return (
-    <div className="flex w-full items-center gap-2 bg-[#f1efe8] px-3 py-2.5 opacity-70 cursor-not-allowed">
-      <span className="flex-1 text-[12px] text-[var(--color-muted)]">{label}</span>
-      <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--color-muted)]">Coming soon</span>
-    </div>
-  );
-}
-
-function TicketDetail({ ticket, onStatusChange }) {
-  const [updating, setUpdating] = useState(false);
-  const [error, setError] = useState("");
-  const [showResolveForm, setShowResolveForm] = useState(false);
-  const [steps, setSteps] = useState([""]);
-  const [comment, setComment] = useState("");
-  const [assetSearch, setAssetSearch] = useState("");
-  const [assetResults, setAssetResults] = useState([]);
-  const [selectedAssets, setSelectedAssets] = useState([]);
-  const [searching, setSearching] = useState(false);
-
-  useEffect(() => {
-    if (!showResolveForm || assetSearch.trim().length < 2) {
-      setAssetResults([]);
-      return;
-    }
-    const timeout = setTimeout(async () => {
-      setSearching(true);
-      try {
-        const results = await apiFetch(`/assets?search=${encodeURIComponent(assetSearch.trim())}`);
-        setAssetResults(results);
-      } catch {
-        setAssetResults([]);
-      } finally {
-        setSearching(false);
-      }
-    }, 300);
-    return () => clearTimeout(timeout);
-  }, [assetSearch, showResolveForm]);
-
-  function addAsset(asset) {
-    if (selectedAssets.some((a) => a.id === asset.id)) return;
-    setSelectedAssets((prev) => [...prev, asset]);
-    setAssetSearch("");
-    setAssetResults([]);
-  }
-
-  function removeAsset(assetId) {
-    setSelectedAssets((prev) => prev.filter((a) => a.id !== assetId));
-  }
-
-  async function changeStatus(status, steps, comment, asset_ids) {
-    setUpdating(true);
-    setError("");
-    try {
-      await apiFetch(`/tickets/${ticket.id}/status`, {
-        method: "PATCH",
-        body: JSON.stringify({ status, steps, comment, asset_ids }),
-      });
-      onStatusChange(ticket.id, status, steps, comment, selectedAssets);
-      setShowResolveForm(false);
-    } catch (err) {
-      setError(err.message ?? "Failed to update ticket");
-    } finally {
-      setUpdating(false);
-    }
-  }
-
-  function submitResolution(e) {
-    e.preventDefault();
-    const cleanSteps = steps.map((s) => s.trim()).filter(Boolean);
-    if (cleanSteps.length === 0) {
-      setError("Add at least one step describing how this was fixed.");
-      return;
-    }
-    changeStatus(
-      "resolved",
-      cleanSteps,
-      comment.trim() || null,
-      selectedAssets.map((a) => a.id)
-    );
-  }
-
-  return (
-    <div className="p-5">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-[16px] font-semibold">{ticket.title}</p>
-          <p className="mt-1 text-[12px] text-[var(--color-muted)]">
-            Ticket #{ticket.id} · {ticket.location_building ?? "Location not specified"}
-            {ticket.location_room ? `, ${ticket.location_room}` : ""}
-          </p>
-        </div>
-        <span className={`px-3 py-1 text-[12px] font-medium ${STATUS_CLASSES[ticket.status] ?? "bg-[#f1efe8] text-[var(--color-muted)]"}`}>
-          {STATUS_LABEL[ticket.status] ?? ticket.status}
-        </span>
-      </div>
-
-      <div className="mt-4 bg-[#f7f7f7] p-3">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--color-muted)]">Description</p>
-        <p className="mt-1.5 text-[13px] text-[var(--color-muted)]">{ticket.description || "No description provided."}</p>
-      </div>
-
-      {ticket.status === "assigned" && (
-        <button
-          onClick={() => changeStatus("in_progress")}
-          disabled={updating}
-          className="mt-4 w-full border border-[var(--color-ink)] bg-[var(--color-ink)] py-2.5 text-[13px] font-semibold text-[var(--color-bg)] disabled:opacity-50"
-        >
-          {updating ? "Starting…" : "Start work"}
-        </button>
-      )}
-
-      {ticket.status === "in_progress" && (
-        <div className="mt-4 space-y-3">
-          <InertFeatureBanner label={`Live chat with ${ticket.submitted_by_name ?? "the person who filed this"}`} />
-          <InertFeatureBanner label="Ask Tatua Sasa AI for suggested fixes" />
-
-          {!showResolveForm ? (
-            <button
-              onClick={() => setShowResolveForm(true)}
-              className="w-full border border-[var(--color-ink)] bg-[var(--color-bg)] py-2.5 text-[13px] font-semibold"
-            >
-              Mark as resolved
-            </button>
-          ) : (
-            <form onSubmit={submitResolution} className="border border-[var(--color-line)] p-3 space-y-3 bg-[var(--color-bg)]">
-              <div>
-                <p className="text-[13px] font-semibold">How did you fix this?</p>
-                <p className="text-[12px] text-[var(--color-muted)]">
-                  Recorded per ticket to help train the support assistant later — be specific.
-                </p>
-              </div>
-
-              {steps.map((step, i) => (
-                <div key={i} className="flex gap-2">
-                  <span className="pt-1.5 text-[12px] text-[var(--color-muted)]">{i + 1}.</span>
-                  <input
-                    value={step}
-                    onChange={(e) => {
-                      const next = [...steps];
-                      next[i] = e.target.value;
-                      setSteps(next);
-                    }}
-                    placeholder="e.g. Replaced the fuser unit"
-                    className="flex-1 border border-[var(--color-line)] px-2.5 py-1.5 text-[12px]"
-                  />
-                  {steps.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setSteps(steps.filter((_, idx) => idx !== i))}
-                      className="text-[12px] text-[var(--color-muted)]"
-                      aria-label="Remove step"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() => setSteps([...steps, ""])}
-                className="text-[12px] font-semibold underline underline-offset-2"
-              >
-                + Add another step
-              </button>
-
-              <div>
-                <label className="text-[12px] text-[var(--color-muted)]">
-                  Affected assets <span className="opacity-70">(optional — search by name or tag)</span>
-                </label>
-                <input
-                  value={assetSearch}
-                  onChange={(e) => setAssetSearch(e.target.value)}
-                  placeholder="e.g. LaserJet, or MOICT/IT/2024/00231"
-                  className="mt-1 w-full border border-[var(--color-line)] px-2.5 py-1.5 text-[12px]"
-                />
-                {searching && <p className="mt-1 text-[11px] text-[var(--color-muted)]">Searching…</p>}
-                {assetResults.length > 0 && (
-                  <div className="mt-1 border border-[var(--color-line)] bg-[var(--color-bg)]">
-                    {assetResults.map((asset) => (
-                      <button
-                        type="button"
-                        key={asset.id}
-                        onClick={() => addAsset(asset)}
-                        className="block w-full border-t border-[var(--color-line)] px-2.5 py-1.5 text-left text-[12px] first:border-t-0 hover:bg-[#f1efe8]"
-                      >
-                        {asset.name}
-                        {asset.asset_tag && <span className="text-[var(--color-muted)]"> · {asset.asset_tag}</span>}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {selectedAssets.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {selectedAssets.map((asset) => (
-                      <span
-                        key={asset.id}
-                        className="flex items-center gap-1.5 border border-[var(--color-ink)] px-2 py-1 text-[11px] bg-[var(--color-bg)]"
-                      >
-                        {asset.name}
-                        <button
-                          type="button"
-                          onClick={() => removeAsset(asset.id)}
-                          aria-label={`Remove ${asset.name}`}
-                        >
-                          ✕
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="text-[12px] text-[var(--color-muted)]">Additional comment (optional)</label>
-                <textarea
-                  value={comment}
-                  onChange={(e) => setComment(e.target.value)}
-                  rows={2}
-                  placeholder="Anything else worth noting — root cause, follow-up needed, etc."
-                  className="mt-1 w-full border border-[var(--color-line)] p-2 text-[12px]"
-                />
-              </div>
-
-              {error && <p className="text-[12px] text-[#a32d2d]">{error}</p>}
-
-              <div className="flex gap-2">
-                <button
-                  type="submit"
-                  disabled={updating}
-                  className="flex-1 border border-[var(--color-ink)] bg-[var(--color-ink)] py-2 text-[13px] font-semibold text-[var(--color-bg)] disabled:opacity-50"
-                >
-                  {updating ? "Saving…" : "Confirm resolved"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowResolveForm(false)}
-                  className="border border-[var(--color-ink)] px-4 text-[13px] font-semibold bg-[var(--color-bg)]"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      )}
-
-      {ticket.status === "resolved" && (ticket.resolution_steps?.length > 0 || ticket.resolution_notes) && (
-        <div className="mt-4 bg-[#eaf3de] p-3">
-          {ticket.resolution_steps?.length > 0 && (
-            <>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#27500a]">Steps taken</p>
-              <ol className="mt-1.5 list-decimal pl-4 text-[13px] text-[#27500a] space-y-0.5">
-                {ticket.resolution_steps.map((s) => (
-                  <li key={s.step_number}>{s.description}</li>
-                ))}
-              </ol>
-            </>
-          )}
-          {ticket.resolution_notes && (
-            <>
-              <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#27500a]">Comment</p>
-              <p className="mt-1.5 text-[13px] text-[#27500a]">{ticket.resolution_notes}</p>
-            </>
-          )}
-          {ticket.affected_assets?.length > 0 && (
-            <>
-              <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#27500a]">Affected assets</p>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {ticket.affected_assets.map((asset) => (
-                  <span key={asset.id} className="border border-[#27500a] px-2 py-0.5 text-[11px] text-[#27500a]">
-                    {asset.name}
-                  </span>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function TechnicianDashboard() {
-  const [tickets, setTickets] = useState([]);
+  const [name, setName] = useState("Esther");
+  const [nameInput, setNameInput] = useState("Esther");
+  const [bio, setBio] = useState("Field technician specialising in networking and hardware repair.");
+  const [avatar, setAvatar] = useState("headset");
+  const [active, setActive] = useState(false);
+  const [greenTheme, setGreenTheme] = useState(true);
+  const [view, setView] = useState("queue");
+  const [jobs, setJobs] = useState([]);
   const [skills, setSkills] = useState([]);
-  const [catalog, setCatalog] = useState([]);
-  const [isOnline, setIsOnline] = useState(false);
-  const [togglingOnline, setTogglingOnline] = useState(false);
-  const [selectedId, setSelectedId] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [userProfile, setUserProfile] = useState(null);
+  const [solvedHistory, setSolvedHistory] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [kbSearch, setKbSearch] = useState("");
+
+  const accent = greenTheme ? "#0B3D2E" : "#0b0b0b";
+  const onAccent = "#ffffff";
+  const hasJobs = jobs.length > 0;
+
+  const navItems = [
+    { key: "queue", label: "Queue" },
+    { key: "skills", label: "Skills" },
+    { key: "solved", label: "Problems solved" },
+    { key: "knowledgebase", label: "Knowledge base" },
+    { key: "leaderboard", label: "Leaderboard" },
+    { key: "profile", label: "Settings" },
+  ];
 
   useEffect(() => {
-    async function load() {
+    const loadDashboardData = async () => {
       try {
-        const [t, s, c, me] = await Promise.all([
-          apiFetch("/tickets/assigned"),
-          apiFetch("/technicians/skills"),
-          apiFetch("/skills"),
-          apiFetch("/me"),
-        ]);
-        setTickets(t);
-        setSkills(s);
-        setCatalog(c);
-        setUserProfile(me);
-        setIsOnline(me.is_online ?? false);
+        const profile = await apiFetch("/me", {}, "Failed to load profile");
+        if (profile.full_name) {
+          setName(profile.full_name);
+          setNameInput(profile.full_name);
+        }
+        setActive(Boolean(profile.is_online));
       } catch (err) {
-        setLoadError(err.message ?? "Failed to load dashboard");
-      } finally {
-        setLoading(false);
+        // Keep the existing placeholder values if the profile call fails.
       }
-    }
-    load();
+
+      try {
+        const assignedTickets = await apiFetch("/tickets/assigned", {}, "Failed to load assigned tickets");
+        setJobs((assignedTickets || []).map(buildJobFromTicket));
+      } catch (err) {
+        setJobs([]);
+      }
+
+      try {
+        const dashboardSummary = await apiFetch("/technicians/me/dashboard", {}, "Failed to load dashboard summary");
+        setSkills((dashboardSummary.skills || []).map((skill) => skill.name));
+        setSolvedHistory((dashboardSummary.solved || []).map((item) => ({ title: item.title, when: item.when })));
+        setLeaderboard((dashboardSummary.leaderboard || []).map((item) => ({ name: item.name, count: item.count })));
+      } catch (err) {
+        try {
+          const technicianSkills = await apiFetch("/technicians/skills", {}, "Failed to load skills");
+          setSkills((technicianSkills || []).map((skill) => skill.name));
+        } catch (skillErr) {
+          setSkills([]);
+        }
+      }
+    };
+
+    loadDashboardData();
   }, []);
 
-  const hasTickets = tickets.length > 0;
-  const [selectedTicket, setSelectedTicket] = useState(null);
+  const goTo = (key) => {
+    setView(key);
+    setDrawerOpen(false);
+  };
 
-  useEffect(() => {
-    const summaryId = selectedId ?? tickets[0]?.id;
-    if (!summaryId) {
-      setSelectedTicket(null);
-      return;
-    }
-    let cancelled = false;
-    apiFetch(`/tickets/${summaryId}`)
-      .then((full) => {
-        if (!cancelled) setSelectedTicket(full);
-      })
-      .catch(() => {
-        if (!cancelled) setSelectedTicket(tickets.find((t) => t.id === summaryId) ?? null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedId, tickets]);
-
-  async function toggleOnline() {
-    setTogglingOnline(true);
+  const handleAvailabilityToggle = async () => {
+    const nextState = !active;
     try {
-      const result = await apiFetch("/technicians/me/availability", {
-        method: "PATCH",
-        body: JSON.stringify({ is_online: !isOnline }),
-      });
-      setIsOnline(result.is_online);
-    } catch {
-      // leave isOnline unchanged on failure
-    } finally {
-      setTogglingOnline(false);
-    }
-  }
-
-  function handleStatusChange(ticketId, status, steps, comment, affected_assets) {
-    const merge = (t) => ({
-      ...t,
-      status,
-      resolution_steps: steps ? steps.map((description, i) => ({ step_number: i + 1, description })) : t.resolution_steps,
-      resolution_notes: comment !== undefined ? comment : t.resolution_notes,
-      affected_assets: affected_assets ?? t.affected_assets,
-    });
-    setTickets((prev) => prev.map((t) => (t.id === ticketId ? merge(t) : t)));
-    setSelectedTicket((prev) => (prev && prev.id === ticketId ? merge(prev) : prev));
-  }
-
-  async function handleAddSkill(newSkill) {
-    try {
-      await apiFetch("/technicians/skills", {
-        method: "POST",
-        body: JSON.stringify({ skill_id: newSkill.skill_id, level: newSkill.level }),
-      });
-      setSkills((prev) => [...prev, newSkill]);
+      const response = await apiFetch(
+        "/technicians/me/availability",
+        {
+          method: "PATCH",
+          body: JSON.stringify({ is_online: nextState }),
+        },
+        "Failed to update availability"
+      );
+      setActive(Boolean(response?.is_online ?? nextState));
     } catch (err) {
-      setLoadError(err.message ?? "Failed to save skill");
+      setActive(active);
     }
-  }
+  };
 
-  if (loading) {
-    return <div className="mx-auto max-w-[1000px] px-6 py-8 text-[13px] text-[var(--color-muted)]">Loading…</div>;
-  }
+  const handleAcceptTicket = async (ticketId) => {
+    await apiFetch(
+      `/tickets/${ticketId}/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status: "in_progress" }),
+      },
+      "Failed to accept the ticket"
+    );
+  };
 
-  const techName = userProfile?.name || "Technician";
+  const handleRejectTicket = async (ticketId) => {
+    await apiFetch(
+      `/tickets/${ticketId}/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status: "open", comment: "Manual rejection by technician" }),
+      },
+      "Failed to reject the ticket"
+    );
+    setJobs([]);
+  };
+
+  const handleEscalateTicket = async (ticketId) => {
+    await apiFetch(
+      `/tickets/${ticketId}/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status: "escalated", comment: "Escalated for supervisor intervention." }),
+      },
+      "Failed to escalate the ticket"
+    );
+  };
+
+  const handleResolveTicket = async ({ ticketId, steps, comment }) => {
+    await apiFetch(
+      `/tickets/${ticketId}/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status: "resolved", steps, comment }),
+      },
+      "Failed to mark the ticket as resolved"
+    );
+  };
+
+  const handleAskAi = async (question) => {
+    return apiFetch(
+      "/ai/ask",
+      {
+        method: "POST",
+        body: JSON.stringify({ question }),
+      },
+      "Failed to load AI guidance"
+    );
+  };
+
+  const handleAddSkill = async (skillName) => {
+    const skillCatalog = await apiFetch("/skills", {}, "Failed to load skill catalog");
+    const matchedSkill = skillCatalog.find((skill) => skill.name.toLowerCase() === skillName.toLowerCase());
+
+    if (!matchedSkill) {
+      throw new Error("Skill not found in the catalog. Try an existing skill name.");
+    }
+
+    await apiFetch(
+      "/technicians/skills",
+      {
+        method: "POST",
+        body: JSON.stringify({ skill_id: matchedSkill.id, level: 2 }),
+      },
+      "Failed to save skill"
+    );
+
+    setSkills((currentSkills) => {
+      if (currentSkills.includes(matchedSkill.name)) return currentSkills;
+      return [...currentSkills, matchedSkill.name];
+    });
+  };
+
+  const handleSaveProfile = async () => {
+    if (!nameInput.trim()) return;
+
+    try {
+      await apiFetch(
+        "/me",
+        {
+          method: "PATCH",
+          body: JSON.stringify({ full_name: nameInput.trim() }),
+        },
+        "Failed to update profile"
+      );
+      setName(nameInput.trim());
+      setProfileSaved(true);
+    } catch (err) {
+      setProfileSaved(false);
+    }
+  };
 
   return (
-    <div className="flex flex-col md:flex-row min-h-screen w-full bg-[#FAF9F6]">
-      {/* Sidebar Section */}
-      <aside className="w-full md:w-[280px] border-b md:border-b-0 md:border-r border-[var(--color-line)] p-6 flex flex-col gap-6 bg-[#F4F1EA]">
+    <div className="relative min-h-screen overflow-x-hidden">
+      {/* Top bar */}
+      <div className="mx-auto flex max-w-[1000px] items-center justify-between gap-3 px-4 py-5 sm:px-6">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--color-muted)]">Logged In As</p>
-          <h2 className="text-[16px] font-bold mt-1 text-[var(--color-ink)]">Welcome, {techName}</h2>
-        </div>
-
-        <div className="w-full">
-          <AvailabilityToggle isOnline={isOnline} onToggle={toggleOnline} busy={togglingOnline} />
-        </div>
-
-        <hr className="border-[var(--color-line)]" />
-
-        <div className="flex-1">
-          <SkillsPanel skills={skills} catalog={catalog} highlighted={!hasTickets} onAddSkill={handleAddSkill} />
-        </div>
-      </aside>
-
-      {/* Main Content Dashboard Area */}
-      <main className="flex-1 px-6 py-8 max-w-[800px]">
-        <div className="mb-6">
-          <h1 className="text-[22px] font-bold tracking-tight text-[var(--color-ink)]">
-            {hasTickets ? "My queue" : "Dashboard Queue"}
+          <p className="text-[13px] font-medium text-[var(--color-muted)]">Tatua Sasa</p>
+          <h1 className="mt-0.5 text-[20px] font-bold tracking-tight sm:text-[24px]">
+            Welcome, {name}
           </h1>
-          <p className="mt-1 text-[13px] text-[var(--color-muted)]">
-            {hasTickets
-              ? "One place for everything assigned to you."
-              : "Go online in your sidebar setup to start receiving ticket requests matching your profiles."}
-          </p>
         </div>
+        <div className="flex items-center gap-2">
+          <StatusToggle active={active} onToggle={handleAvailabilityToggle} accent={accent} />
+          <button
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open menu"
+            className="flex h-10 w-10 flex-col items-center justify-center gap-1.5 rounded-lg border border-[var(--color-line)]"
+          >
+            <span className="h-[1.5px] w-4 bg-[var(--color-ink)]" />
+            <span className="h-[1.5px] w-4 bg-[var(--color-ink)]" />
+            <span className="h-[1.5px] w-4 bg-[var(--color-ink)]" />
+          </button>
+        </div>
+      </div>
 
-        {loadError && (
-          <p className="mb-4 border border-[#a32d2d] bg-[#fbeaea] px-3 py-2 text-[12px] text-[#a32d2d]">{loadError}</p>
+      {/* Main content - always the current view, Queue by default */}
+      <div className="mx-auto max-w-[1000px] px-4 pb-10 sm:px-6">
+        {view === "queue" && (
+          <>
+            {!hasJobs && (
+              <div className="rounded-2xl border border-[var(--color-line)] p-8 text-center">
+                <p className="text-[15px] font-semibold">No jobs assigned yet</p>
+                <p className="mt-1 text-[13px] text-[var(--color-muted)]">
+                  Jobs will show up here automatically once one is assigned to you.
+                </p>
+              </div>
+            )}
+            {hasJobs && (
+              <div className="rounded-2xl border border-[var(--color-ink)] shadow-sm">
+                <JobDetail
+                  key={jobs[0].id}
+                  job={jobs[0]}
+                  accent={accent}
+                  onAccent={onAccent}
+                  onAccept={handleAcceptTicket}
+                  onReject={handleRejectTicket}
+                  onEscalate={handleEscalateTicket}
+                  onResolve={handleResolveTicket}
+                  onAskAi={handleAskAi}
+                />
+              </div>
+            )}
+          </>
         )}
 
-        {!hasTickets && (
-          <div className="border border-[var(--color-line)] p-8 text-center bg-[var(--color-bg)]">
-            <p className="text-[14px] font-semibold">No tickets assigned yet</p>
-            <p className="mt-1 text-[12px] text-[var(--color-muted)]">
-              Tickets matching your skill categories will show up here as soon as they are assigned.
-            </p>
+        {view === "skills" && (
+          <div className="rounded-2xl border border-[var(--color-line)] p-1 shadow-sm">
+            <SkillsPanel skills={skills} onAddSkill={handleAddSkill} />
           </div>
         )}
 
-        {hasTickets && (
-          <div className="grid grid-cols-1 border border-[var(--color-ink)] md:grid-cols-[200px_1fr] bg-[var(--color-bg)]">
-            <div className="border-b border-[var(--color-ink)] md:border-b-0 md:border-r">
-              <p className="px-3.5 pb-2 pt-3 text-[12px] text-[var(--color-muted)]">Assigned tickets</p>
-              {tickets.map((t) => (
+        {view === "solved" && (
+          <div className="rounded-2xl border border-[var(--color-line)] p-4 shadow-sm">
+            <p className="mb-2.5 text-[15px] font-semibold">Problems you've solved</p>
+            {solvedHistory.map((s) => (
+              <div key={s.title} className="flex justify-between border-t border-[var(--color-line)] py-2 text-[14px]">
+                <span>{s.title}</span>
+                <span className="text-[var(--color-muted)]">{s.when}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {view === "knowledgebase" && (
+          <div className="rounded-2xl border border-[var(--color-line)] p-4 shadow-sm">
+            <p className="mb-3 text-[15px] font-semibold">Knowledge base</p>
+            <input
+              value={kbSearch}
+              onChange={(e) => setKbSearch(e.target.value)}
+              placeholder="Search articles…"
+              className="mb-3 w-full rounded-lg border border-[var(--color-line)] px-3 py-2.5 text-[14px]"
+            />
+            <div className="flex flex-col gap-2">
+              {knowledgeBaseArticles
+                .filter((a) => a.title.toLowerCase().includes(kbSearch.toLowerCase()))
+                .map((a) => (
+                  <div
+                    key={a.title}
+                    className="rounded-xl border border-[var(--color-line)] p-3"
+                  >
+                    <p className="text-[10px] uppercase tracking-[0.06em] text-[var(--color-muted)]">
+                      {a.category}
+                    </p>
+                    <p className="mt-1 text-[14px] font-semibold">{a.title}</p>
+                    <p className="mt-1 text-[12px] text-[var(--color-muted)]">{a.time}</p>
+                  </div>
+                ))}
+              {knowledgeBaseArticles.filter((a) =>
+                a.title.toLowerCase().includes(kbSearch.toLowerCase())
+              ).length === 0 && (
+                <p className="text-[13px] text-[var(--color-muted)]">No articles match that search.</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {view === "leaderboard" && (
+          <div className="rounded-2xl border border-[var(--color-line)] p-4 shadow-sm">
+            <p className="mb-2.5 text-[15px] font-semibold">Leaderboard, this month</p>
+            <div className="flex flex-col gap-2">
+              {leaderboard.length === 0 ? (
+                <p className="text-[13px] text-[var(--color-muted)]">No resolved tickets yet.</p>
+              ) : (
+                leaderboard.map((l, i) => (
+                  <div key={`${l.name}-${i}`} className="flex justify-between rounded-lg bg-[#f7f7f7] px-3 py-2 text-[14px]">
+                    <span>{i + 1}. {l.name}</span>
+                    <span className="text-[var(--color-muted)]">{l.count} resolved</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {view === "profile" && (
+          <div className="rounded-2xl border border-[var(--color-line)] p-4 shadow-sm">
+            <p className="mb-3 text-[15px] font-semibold">Your profile</p>
+
+            <p className="mb-2 text-[12px] text-[var(--color-muted)]">Choose an avatar</p>
+            <div className="mb-4 flex gap-2.5">
+              {avatarOptions.map((opt) => (
                 <button
-                  key={t.id}
-                  onClick={() => setSelectedId(t.id)}
-                  className={`block w-full border-t border-[var(--color-line)] px-3.5 py-3 text-left text-[13px] font-semibold ${
-                    t.id === selectedTicket?.id ? "bg-[#f1efe8]" : "bg-transparent"
-                  }`}
+                  key={opt}
+                  onClick={() => setAvatar(opt)}
+                  className="flex h-12 w-12 items-center justify-center rounded-full border-2"
+                  style={
+                    avatar === opt
+                      ? { background: accent, color: onAccent, borderColor: accent }
+                      : { background: "#f7f7f7", color: "var(--color-muted)", borderColor: "transparent" }
+                  }
                 >
-                  {t.title}
+                  <AvatarIcon kind={opt} />
                 </button>
               ))}
             </div>
-            {selectedTicket ? (
-              <TicketDetail key={selectedTicket.id} ticket={selectedTicket} onStatusChange={handleStatusChange} />
-            ) : (
-              <p className="p-5 text-[12px] text-[var(--color-muted)]">Loading ticket…</p>
-            )}
+
+            <label className="block text-[12px] text-[var(--color-muted)]">Name</label>
+            <input
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[var(--color-line)] px-2.5 py-2 text-[15px]"
+            />
+
+            <label className="mt-3 block text-[12px] text-[var(--color-muted)]">Bio</label>
+            <textarea
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              rows={3}
+              className="mt-1 w-full rounded-lg border border-[var(--color-line)] p-2.5 text-[14px]"
+            />
+
+            <button
+              onClick={handleSaveProfile}
+              className="mt-4 rounded-lg border px-5 py-2.5 text-[14px] font-semibold"
+              style={{ background: accent, borderColor: accent, color: onAccent }}
+            >
+              Save profile
+            </button>
+            {profileSaved && <p className="mt-2 text-[13px] text-[#27500a]">Profile updated.</p>}
           </div>
         )}
-      </main>
+      </div>
+
+      {/* Dimmed overlay - click to close */}
+      <div
+        onClick={() => setDrawerOpen(false)}
+        className={`fixed inset-0 z-40 bg-black transition-opacity duration-300 ease-in-out ${
+          drawerOpen ? "opacity-40" : "pointer-events-none opacity-0"
+        }`}
+      />
+
+      {/* Navigation drawer - slides in from the right */}
+      <div
+        className={`fixed right-0 top-0 z-50 h-full w-3/4 max-w-[320px] transform rounded-l-2xl bg-[var(--color-bg)] shadow-2xl transition-transform duration-300 ease-in-out md:w-[320px] ${
+          drawerOpen ? "translate-x-0" : "translate-x-full"
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-[var(--color-line)] p-5">
+          <div className="flex items-center gap-3">
+            <div
+              className="flex h-10 w-10 items-center justify-center rounded-full"
+              style={{ background: accent, color: onAccent }}
+            >
+              <AvatarIcon kind={avatar} size={18} />
+            </div>
+            <div>
+              <p className="text-[14px] font-semibold">{name}</p>
+              <p className="text-[12px] text-[var(--color-muted)]">Technician</p>
+            </div>
+          </div>
+          <button
+            onClick={() => setDrawerOpen(false)}
+            aria-label="Close menu"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[18px] text-[var(--color-muted)]"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-1 p-3">
+          {navItems.map((item) => (
+            <button
+              key={item.key}
+              onClick={() => goTo(item.key)}
+              className="rounded-xl px-4 py-3 text-left text-[15px] font-semibold transition-colors"
+              style={
+                view === item.key
+                  ? { background: accent, color: onAccent }
+                  : { background: "transparent", color: "var(--color-ink)" }
+              }
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="absolute bottom-0 w-full border-t border-[var(--color-line)] p-3">
+          <button
+            onClick={() => setGreenTheme((g) => !g)}
+            className="w-full rounded-xl px-4 py-3 text-left text-[14px] font-semibold text-[var(--color-muted)]"
+          >
+            {greenTheme ? "Switch to black and white" : "Switch to hunter green"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
